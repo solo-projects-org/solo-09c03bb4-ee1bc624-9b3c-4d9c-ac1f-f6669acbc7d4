@@ -58,6 +58,20 @@ CREATE TABLE IF NOT EXISTS inventories (
     UNIQUE (berth_id, utc_date, berth_min),
     FOREIGN KEY (berth_id, utc_date) REFERENCES berth_days (berth_id, utc_date)
 );
+
+CREATE TABLE IF NOT EXISTS gate_associations (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    berth_id          TEXT NOT NULL,
+    utc_date          TEXT NOT NULL,
+    record_no         TEXT NOT NULL,
+    gate_min          INTEGER NOT NULL CHECK (gate_min >= 0 AND gate_min <= 1439),
+    call_id           TEXT NOT NULL,
+    confirmed_version INTEGER NOT NULL,
+    snapshot_json     TEXT NOT NULL,
+    UNIQUE (berth_id, utc_date, record_no),
+    UNIQUE (berth_id, utc_date, call_id),
+    FOREIGN KEY (berth_id, utc_date) REFERENCES berth_days (berth_id, utc_date)
+);
 """
 
 
@@ -107,6 +121,23 @@ class Store:
                 raise
             finally:
                 conn.close()
+
+    @contextmanager
+    def snapshot(self) -> Iterator[sqlite3.Connection]:
+        """One consistent read view for a multi-statement query.
+
+        WAL mode makes a read transaction see one committed state for all its
+        statements, so a gate query cannot mix records written by two commits.
+        """
+        with self.connection() as conn:
+            try:
+                conn.execute("BEGIN")
+                yield conn
+            finally:
+                try:
+                    conn.execute("COMMIT")
+                except sqlite3.Error:
+                    pass
 
     def init_schema(self) -> None:
         with self.transaction() as conn:
@@ -204,6 +235,64 @@ class Store:
         conn.execute(
             "DELETE FROM inventories WHERE berth_id = ? AND utc_date = ?",
             (berth_id, utc_date),
+        )
+        conn.execute(
+            "DELETE FROM gate_associations WHERE berth_id = ? AND utc_date = ?",
+            (berth_id, utc_date),
+        )
+
+    # -- gate-log associations -----------------------------------------------
+
+    def list_gate_associations(
+        self, conn: sqlite3.Connection, berth_id: str, utc_date: str
+    ) -> List[sqlite3.Row]:
+        return conn.execute(
+            "SELECT * FROM gate_associations WHERE berth_id = ? AND utc_date = ? "
+            "ORDER BY gate_min, record_no",
+            (berth_id, utc_date),
+        ).fetchall()
+
+    def list_gate_associations_for_call(
+        self, conn: sqlite3.Connection, berth_id: str, utc_date: str,
+        call_id: str,
+    ) -> List[sqlite3.Row]:
+        return conn.execute(
+            "SELECT * FROM gate_associations WHERE berth_id = ? AND utc_date = ? "
+            "AND call_id = ? ORDER BY gate_min",
+            (berth_id, utc_date, call_id),
+        ).fetchall()
+
+    def get_gate_association(
+        self, conn: sqlite3.Connection, berth_id: str, utc_date: str,
+        record_no: str,
+    ) -> Optional[sqlite3.Row]:
+        return conn.execute(
+            "SELECT * FROM gate_associations WHERE berth_id = ? AND utc_date = ? "
+            "AND record_no = ?",
+            (berth_id, utc_date, record_no),
+        ).fetchone()
+
+    def get_gate_association_for_call(
+        self, conn: sqlite3.Connection, berth_id: str, utc_date: str,
+        call_id: str,
+    ) -> Optional[sqlite3.Row]:
+        return conn.execute(
+            "SELECT * FROM gate_associations WHERE berth_id = ? AND utc_date = ? "
+            "AND call_id = ?",
+            (berth_id, utc_date, call_id),
+        ).fetchone()
+
+    def insert_gate_association(
+        self, conn: sqlite3.Connection, *, berth_id: str, utc_date: str,
+        record_no: str, gate_min: int, call_id: str, version: int,
+        snapshot_json: str,
+    ) -> None:
+        conn.execute(
+            "INSERT INTO gate_associations (berth_id, utc_date, record_no, "
+            "gate_min, call_id, confirmed_version, snapshot_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (berth_id, utc_date, record_no, gate_min, call_id, version,
+             snapshot_json),
         )
 
     # -- inventories ---------------------------------------------------------

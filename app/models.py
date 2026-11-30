@@ -137,7 +137,6 @@ class CallCorrection(BaseModel):
 
 class InventoryCorrection(BaseModel):
     """Add or replace the inventory observation at one minute."""
-
     berth_min: int = Field(ge=0, le=1439)
     present_call_ids: Optional[List[str]] = None
     empty: Optional[bool] = None
@@ -205,6 +204,9 @@ class ExtremaResponse(BaseModel):
     max_plan: Optional[PlanResponse] = None
     reason: Optional[str] = None
     version: int
+    # Confirmed gate-log associations are part of the berth-day evidence, so
+    # they participate in the extrema and in every witness schedule.
+    gate_associations: List["GateAssociationOut"] = Field(default_factory=list)
 
 
 class BatchResult(BaseModel):
@@ -219,3 +221,107 @@ class BatchResult(BaseModel):
     rejected_reason: Optional[str] = None
     version: int
     extrema: ExtremaResponse
+
+
+# -- gate-log association ----------------------------------------------------
+
+
+class GateQueryIn(BaseModel):
+    """A gate-log record: its record number and the minute the gate closed.
+
+    Used by the path-scoped query, where the berth and UTC date come from the
+    URL.
+    """
+
+    record_no: str = Field(min_length=1, max_length=128)
+    gate_min: int = Field(ge=0, le=1439)
+
+
+class GateRecordIn(GateQueryIn):
+    """The same two fields plus the berth-day, for the body-scoped query."""
+
+    berth_id: str = Field(min_length=1, max_length=64)
+    utc_date: str = Field(pattern=DATE_PATTERN)
+
+
+class GateCandidateOut(BaseModel):
+    """One call that could still be the vessel behind a gate-log record."""
+
+    call_id: str
+    seq: int
+    berth_min_from: int
+    berth_min_to: int
+    unberth_min_from: int
+    unberth_min_to: int
+    # A witness schedule for the whole still-unconfirmed day in which this
+    # record's minute lies inside this call's berth interval.  Every witness
+    # satisfies the calls, inventory and *all* confirmed associations.
+    plan: PlanResponse
+    # False when the call already owns another gate record, so this record
+    # cannot be confirmed to it (one record per call).  Such a call is still
+    # listed because it could physically be the vessel behind this record.
+    confirmable: bool = True
+    blocked_reason: Optional[str] = None
+
+
+class GateQueryOut(BaseModel):
+    """Possible calls for one gate-log record, from one snapshot."""
+
+    berth_id: str
+    utc_date: str
+    record_no: str
+    gate_min: int
+    # The committed version whose data this answer was computed from.  The
+    # whole answer (candidates, plans, summary) comes from this one snapshot.
+    version: int
+    # True when at least one currently stored record makes the day
+    # infeasible; candidates are then empty and ``reason`` explains why.
+    feasible: bool
+    reason: Optional[str] = None
+    # Every call of the snapshot that could be at berth at ``gate_min`` while
+    # the day keeps a feasible, confirmed-association-respecting schedule.
+    candidates: List[GateCandidateOut] = Field(default_factory=list)
+
+
+class GateConfirmIn(BaseModel):
+    """Bind one gate-log record to one call and name the day it belongs to."""
+
+    berth_id: str = Field(min_length=1, max_length=64)
+    utc_date: str = Field(pattern=DATE_PATTERN)
+    record_no: str = Field(min_length=1, max_length=128)
+    gate_min: int = Field(ge=0, le=1439)
+    call_id: str = Field(min_length=1, max_length=64)
+
+
+class GateAssociationOut(BaseModel):
+    berth_id: str
+    utc_date: str
+    record_no: str
+    gate_min: int
+    call_id: str
+
+
+class GateConfirmOut(BaseModel):
+    """Result of a confirmation; resending the same data returns it unchanged.
+
+    ``created`` is true only for the request that actually wrote the
+    association.  ``version`` is the version at confirmation time (and the
+    version of the snapshot used to validate it); an exact replay keeps the
+    originally returned ``version`` and ``gate_associations``.
+    """
+
+    created: bool
+    version: int
+    association: GateAssociationOut
+    gate_associations: List[GateAssociationOut] = Field(default_factory=list)
+
+
+class GateByCallOut(BaseModel):
+    """Confirmed gate-log records of one call (reconciliation by call)."""
+
+    berth_id: str
+    utc_date: str
+    call_id: str
+    version: int
+    gate_minutes: List[int] = Field(default_factory=list)
+    records: List[GateAssociationOut] = Field(default_factory=list)

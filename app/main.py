@@ -15,6 +15,13 @@ from .models import (
     CallIn,
     CallOut,
     ExtremaResponse,
+    GateAssociationOut,
+    GateByCallOut,
+    GateConfirmIn,
+    GateConfirmOut,
+    GateQueryIn,
+    GateQueryOut,
+    GateRecordIn,
     InventoryIn,
     InventoryOut,
 )
@@ -131,6 +138,72 @@ def list_inventory(berth_id: str, utc_date: str) -> list[InventoryOut]:
 )
 def extrema(berth_id: str, utc_date: str) -> ExtremaResponse:
     return _call(service.extrema, berth_id, utc_date)
+
+
+# -- gate-log reconciliation -------------------------------------------------
+
+
+@app.post(
+    "/gate-log/query",
+    response_model=GateQueryOut,
+    summary="Possible calls for a gate record (berth + UTC date + record number + gate minute)",
+)
+def query_gate_log(
+    payload: GateRecordIn,
+) -> GateQueryOut:
+    return _call(
+        service.query_gate,
+        payload.berth_id,
+        payload.utc_date,
+        payload.record_no,
+        payload.gate_min,
+    )
+
+
+@app.post(
+    "/berth-days/{berth_id}/{utc_date}/gate-log/query",
+    response_model=GateQueryOut,
+    summary="Possible calls for a gate record in one berth-day (path-scoped)",
+)
+def query_gate_log_for_day(
+    berth_id: str, utc_date: str, payload: GateQueryIn
+) -> GateQueryOut:
+    return _call(
+        service.query_gate,
+        berth_id,
+        utc_date,
+        payload.record_no,
+        payload.gate_min,
+    )
+
+
+@app.post(
+    "/gate-log/confirm",
+    response_model=GateConfirmOut,
+    summary="Confirm a gate record belongs to a call; identical resend is idempotent",
+)
+def confirm_gate_log(payload: GateConfirmIn) -> GateConfirmOut:
+    return _call(service.confirm_gate, payload)
+
+
+@app.get(
+    "/berth-days/{berth_id}/{utc_date}/gate-log",
+    response_model=list[GateAssociationOut],
+    summary="List confirmed gate-log associations of a berth-day",
+)
+def list_gate_log(berth_id: str, utc_date: str) -> list[GateAssociationOut]:
+    return _call(service.gate_associations, berth_id, utc_date)
+
+
+@app.get(
+    "/berth-days/{berth_id}/{utc_date}/calls/{call_id}/gate-log",
+    response_model=GateByCallOut,
+    summary="Confirmed gate records of one call (reconcile by call)",
+)
+def call_gate_log(
+    berth_id: str, utc_date: str, call_id: str
+) -> GateByCallOut:
+    return _call(service.gates_by_call, berth_id, utc_date, call_id)
 
 
 # -- batch correction --------------------------------------------------------

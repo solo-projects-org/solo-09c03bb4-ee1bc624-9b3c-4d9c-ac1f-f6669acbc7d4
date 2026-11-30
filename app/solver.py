@@ -13,6 +13,10 @@ Semantics
 * An inventory record at minute ``t`` names exactly the calls at berth at
   ``t`` (``empty`` means none).  Therefore a listed call must satisfy
   ``b <= t <= u`` and an unlisted call must not.
+* A *gate presence* record (a confirmed gate-log association) at minute
+  ``t`` for call ``c`` proves only that ``c`` was at berth at ``t``:
+  ``b_c <= t <= u_c``.  Unlike an inventory record it says nothing about
+  other calls, so two calls sharing a handover minute can both be present.
 * The day's **occupied total** is the number of distinct minutes in which at
   least one call is at berth (the union of the inclusive call intervals).
   Idle gaps between calls are not occupied minutes; sharing an unberth minute

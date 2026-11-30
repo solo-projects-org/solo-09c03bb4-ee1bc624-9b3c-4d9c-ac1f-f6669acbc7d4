@@ -8,8 +8,11 @@ Usage (against a service started with `docker compose up`):
 
 It seeds one berth-day, prints the reachable min/max occupancy with both
 witness schedules, then submits one accepted and one rejected batch
-correction.  It uses only the Python standard library so it can run without
-the service's dependencies installed.
+correction.  It also walks the gate-log reconciliation: a query whose answer
+has two candidates (a handover minute), a confirmation, a conflicting
+confirmation, and a correction that the confirmed association refuses.
+It uses only the Python standard library so it can run without the service's
+dependencies installed.
 """
 
 from __future__ import annotations
@@ -128,6 +131,62 @@ def main() -> int:
     show("extrema after rejected batch", *request("GET", f"{DAY}/extrema"))
     show("calls after batch", *request("GET", f"{DAY}/calls"))
     show("inventory after batch", *request("GET", f"{DAY}/inventory"))
+
+    # -- gate-log reconciliation -------------------------------------------
+    # MV-LIANYUN leaves no later than 715 and MV-HAIFENG berths no earlier
+    # than 700, so a gate closing at 705 fits both: a handover minute.
+    show(
+        "gate query at 705 (two candidates)",
+        *request(
+            "POST",
+            "/gate-log/query",
+            {**day, "record_no": "G-705", "gate_min": 705},
+        ),
+    )
+    show(
+        "confirm G-705 belongs to MV-LIANYUN",
+        *request(
+            "POST",
+            "/gate-log/confirm",
+            {**day, "record_no": "G-705", "gate_min": 705,
+             "call_id": "MV-LIANYUN"},
+        ),
+    )
+    show(
+        "resend the same confirmation (created=false, same result)",
+        *request(
+            "POST",
+            "/gate-log/confirm",
+            {**day, "record_no": "G-705", "gate_min": 705,
+             "call_id": "MV-LIANYUN"},
+        ),
+    )
+    show(
+        "conflicting confirmation (rejected)",
+        *request(
+            "POST",
+            "/gate-log/confirm",
+            {**day, "record_no": "G-705", "gate_min": 705,
+             "call_id": "MV-HAIFENG"},
+        ),
+    )
+    show(
+        "extrema now counts the confirmed gate evidence",
+        *request("GET", f"{DAY}/extrema"),
+    )
+    show(
+        "gate records of MV-LIANYUN",
+        *request("GET", f"{DAY}/calls/MV-LIANYUN/gate-log"),
+    )
+    show(
+        "correction that would break the association (rejected)",
+        *request(
+            "POST",
+            f"{DAY}/corrections",
+            {"calls": [{"call_id": "MV-LIANYUN", "unberth_min_from": 700,
+                        "unberth_min_to": 704}]},
+        ),
+    )
     return 0
 
 
