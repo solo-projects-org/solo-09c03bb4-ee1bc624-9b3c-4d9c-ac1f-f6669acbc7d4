@@ -1,0 +1,14 @@
+services:
+  api:
+    build: .
+    image: berth-occupancy:latest
+    ports:
+      - "8000:8000"
+    environment:
+      BERTH_DB_PATH: /data/berth.sqlite3
+    volumes:
+      - berth-data:/data
+    restart: unless-stopped
+
+volumes:
+  berth-data:
